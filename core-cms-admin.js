@@ -4,19 +4,79 @@
 'use strict';
 if(typeof CFG==='undefined'||typeof render!=='function')return;
 var MODE=CFG.mode||'order';
-window.CMS_CFG={slug:CFG.slug,mode:MODE,biz:CFG.biz,delivery:CFG.delivery};
+try{var _t=load('cms_type',null);if(_t)CFG.type=_t}catch(e){}
+window.CMS_CFG={slug:CFG.slug,type:CFG.type,mode:MODE,biz:CFG.biz,delivery:CFG.delivery};
 var origTabs=renderTabs,origRender=render;
+function cmsFeatures(){
+ if(window.CoreCMSModules)return CoreCMSModules.resolveFeatures(CFG.type||MODE,load('features',{})||{});
+ return{type:MODE,state:{checkout:true},on:['checkout']};
+}
 renderTabs=function(){origTabs();
  var nav=document.getElementById('tabs');if(!nav)return;
- var b=document.createElement('button');b.textContent='💳 Checkout';
- if(tab==='checkout')b.className='on';
- b.onclick=function(){tab='checkout';renderTabs();render()};nav.appendChild(b);};
+ var feats=cmsFeatures();
+ /* admin tab of an OFF module disappears (matched by tab label) */
+ if(window.CoreCMSModules){
+  var offTabs={};
+  CoreCMSModules.MODULES.forEach(function(m){
+   if(m.adminTab&&!feats.state[m.id])offTabs[m.adminTab.toLowerCase()]=1});
+  [].slice.call(nav.querySelectorAll('button')).forEach(function(b){
+   var label=b.textContent.replace(/[^\p{L}\p{N} ]/gu,'').trim().toLowerCase();
+   if(offTabs[label])b.style.display='none'});
+ }
+ if(feats.state.checkout){
+  var b=document.createElement('button');b.textContent='💳 Checkout';
+  if(tab==='checkout')b.className='on';
+  b.onclick=function(){tab='checkout';renderTabs();render()};nav.appendChild(b);}
+ if(window.CoreCMSModules){
+  var f=document.createElement('button');f.textContent='🧩 Features';
+  if(tab==='features')f.className='on';
+  f.onclick=function(){tab='features';renderTabs();render()};nav.appendChild(f);}
+};
 function payCfg(){var s=CoreCMS.settings();return s}
 function field(id,label,val,ph){return '<label>'+label+'</label><input id="'+id+'" value="'+esc(val||'')+'" placeholder="'+(ph||'')+'">'}
 render=function(){
  if(tab==='checkout'){renderCheckout();return}
+ if(tab==='features'){renderFeatures();return}
  origRender();
  if(tab==='set')renderSettingsExtra();
+};
+function renderFeatures(){
+ var v=document.getElementById('view'),R=CoreCMSModules,feats=cmsFeatures();
+ var h='<div class="card"><h3>🧩 Features — কোন system চালু থাকবে</h3>'
+  +'<p><small>সব system build করা আছে; website-এর requirement অনুযায়ী যেগুলো লাগবে ON, বাকিগুলো OFF থাকবে। OFF module-এর admin tab ও website section দেখাবে না।</small></p>'
+  +'<label>Website type preset</label><select id="cmsPreset">'
+  +Object.keys(R.PRESETS).map(function(t){
+    return '<option value="'+t+'"'+(feats.type===t?' selected':'')+'>'+t+' ('+R.PRESETS[t].length+' features)</option>'}).join('')
+  +'</select><button class="btn2" onclick="cmsApplyPreset()" style="margin-left:8px">Preset apply</button>'
+  +'<p><small>এখন চালু: <b>'+feats.on.length+' / '+R.MODULES.length+'</b> features · type: '+esc(feats.type)+'</small></p></div>';
+ R.GROUPS.forEach(function(g){
+  var mods=R.MODULES.filter(function(m){return m.group===g.id});
+  h+='<div class="card"><h3>'+esc(g.labelBn)+' · '+esc(g.label)+'</h3>'
+   +mods.map(function(m){
+     return '<div class="item"><div><b>'+esc(m.labelBn)+'</b> <small>'+esc(m.label)+'</small>'
+      +'<br><small>'+esc(m.desc)+(m.requires.length?' · লাগবে: '+m.requires.join(', '):'')+'</small></div>'
+      +'<label style="font-size:14px"><input type="checkbox" id="feat_'+m.id+'" '+(feats.state[m.id]?'checked':'')
+      +' style="width:auto"> '+(feats.state[m.id]?'ON':'OFF')+'</label></div>'}).join('')
+   +'</div>';
+ });
+ h+='<button class="btn" onclick="cmsSaveFeatures()" style="margin:6px 0 16px">Save features</button>';
+ v.innerHTML=h;
+}
+window.cmsApplyPreset=function(){
+ var t=document.getElementById('cmsPreset').value;
+ if(!confirm(t+' preset apply করলে feature ON/OFF preset অনুযায়ী হয়ে যাবে। চলবে?'))return;
+ var on=CoreCMSModules.PRESETS[t],over={};
+ CoreCMSModules.MODULES.forEach(function(m){over[m.id]=on.indexOf(m.id)>=0});
+ save('features',over);save('cms_type',t);CFG.type=t;
+ alert('Preset applied: '+t);renderTabs();render();
+};
+window.cmsSaveFeatures=function(){
+ var over={};
+ CoreCMSModules.MODULES.forEach(function(m){
+  var el=document.getElementById('feat_'+m.id);over[m.id]=!!(el&&el.checked)});
+ var resolved=CoreCMSModules.resolveFeatures(CFG.type||MODE,over);
+ save('features',resolved.state);
+ alert('Features saved — চালু '+resolved.on.length+'টা');renderTabs();render();
 };
 function renderSettingsExtra(){
  var v=document.getElementById('view'),s=payCfg();
